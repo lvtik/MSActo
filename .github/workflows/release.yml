@@ -1,0 +1,73 @@
+name: Release
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rust_target: x86_64-pc-windows-msvc
+            arch_label: x86-64
+          - rust_target: aarch64-pc-windows-msvc
+            arch_label: arm64
+
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: "npm" # change to "yarn" or "pnpm" if that's what you use
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.rust_target }}
+
+      - name: Install frontend dependencies
+        run: npm ci # change to yarn install / pnpm install if needed
+
+      - name: Build and publish
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "MSActo v__VERSION__"
+          releaseBody: "See the assets below to download this version."
+          releaseDraft: true
+          prerelease: false
+          # --no-bundle: skip NSIS/MSI installer creation entirely, so
+          # tauri build just compiles the Rust binary.
+          args: --target ${{ matrix.rust_target }} --no-bundle
+          # Upload the raw compiled .exe instead of an installer.
+          # Tauri doesn't officially support a "portable mode" -- this is
+          # just the unbundled binary, so no separate installer/uninstaller,
+          # no Start Menu shortcut, and the user's machine still needs the
+          # WebView2 runtime (present by default on Windows 10/11).
+          uploadPlainBinary: true
+          # [version] comes from your tauri.conf.json / Cargo.toml version.
+          # [ext] already includes the leading dot (.exe).
+          releaseAssetNamePattern: MSActo-v[version]-${{ matrix.arch_label }}[ext]
